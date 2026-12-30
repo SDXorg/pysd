@@ -1,6 +1,15 @@
 What's New
 ==========
 
+Unreleased
+----------
+Bug fixes
+~~~~~~~~~
+- The range of a lookup in a Vensim model (``[(0,0)-(10,1)]``) is read as
+  numbers. It was evaluated as Python code, so translating a model from
+  someone else could run code (:issue:`529`).
+  (`@IamWasee <https://github.com/IamWasee>`_)
+
 v3.15.0 (2026/12/02)
 --------------------
 New Features
