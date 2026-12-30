@@ -127,6 +127,16 @@ class TestErrors():
                 actual=[1, 2],
                 expected=[1, 2])
 
+    def test_canonical_file_encoding(self, _root):
+        """A short output file with a few accented letters can't be told
+        from other encodings: the encoding given reads it."""
+        test_model = _root.joinpath(
+            "test-models/tests/unicode_characters/unicode_test_model.mdl")
+        output, canon = runner(test_model, encoding="windows-1252")
+        assert "this is a french variable with \u00e9 \u00e0 \u00e8" \
+            in canon.columns
+        assert_frames_close(output, canon)
+
     def test_run_python(self, _root):
         test_model = _root.joinpath("test-models/samples/teacup/teacup.mdl")
         assert (

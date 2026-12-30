@@ -16,7 +16,8 @@ from pysd.translators.xmile.xmile_utils import supported_extensions as\
     xmile_extensions
 
 
-def runner(model_file, canonical_file=None, transpose=False, data_files=None):
+def runner(model_file, canonical_file=None, transpose=False, data_files=None,
+           encoding=None):
     """
     Translates and runs a model and returns its output and the
     canonical output.
@@ -36,6 +37,12 @@ def runner(model_file, canonical_file=None, transpose=False, data_files=None):
 
     data_files: list (optional)
         List of the data files needed to run the model.
+
+    encoding: str or None (optional)
+        Encoding of the canonical output file. If None, it is detected
+        from the file, which can't always tell: a short file with a few
+        accented letters reads the same in several encodings (é à è in
+        Windows-1252 are й а и in Windows-1251). Default is None.
 
     Returns
     -------
@@ -59,7 +66,7 @@ def runner(model_file, canonical_file=None, transpose=False, data_files=None):
 
     canon = load_outputs(canonical_file,
                          transpose=transpose,
-                         encoding=detect_encoding(canonical_file))
+                         encoding=encoding or detect_encoding(canonical_file))
 
     # load model
     if model_file.suffix.lower() in vensim_extensions:

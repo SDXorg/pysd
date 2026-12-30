@@ -1,6 +1,16 @@
 What's New
 ==========
 
+Unreleased
+----------
+Bug fixes
+~~~~~~~~~
+- Reading ``.xls`` files with python-calamine 0.12 no longer gives a
+  ``load_merged_cells`` deprecation warning for every sheet: pandas doesn't
+  pass that argument to calamine, and PySD reads only the values.
+- :py:func:`pysd.tools.benchmarking.runner` takes the ``encoding`` of the
+  canonical output file, for files too short for chardet to detect it.
+
 v3.15.0 (2026/12/02)
 --------------------
 New Features
