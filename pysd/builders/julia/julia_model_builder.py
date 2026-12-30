@@ -131,7 +131,7 @@ def _ast_children(node) -> list:
 
 
 #: PySD.jl version the generated models are written for (checked on load).
-PYSD_JL_VERSION = "0.14.0"
+PYSD_JL_VERSION = "0.14.8"
 
 # Control variable identifiers produced by Vensim
 # Structures that expand to auxiliary state variables (handled at element level)

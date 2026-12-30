@@ -15,6 +15,12 @@ Performance
   large model), unless data files are read for the run.  See
   :doc:`julia_builder`.
 
+Requirements
+~~~~~~~~~~~~
+- Translated models need PySD.jl 0.14.8, which reads a name defined both
+  in a sheet and in the whole workbook from the sheet, as Excel does, and
+  lets ModelingToolkit 11.38 sort the model's delays and ticks.
+
 v3.15.0 (2026/12/02)
 --------------------
 New Features

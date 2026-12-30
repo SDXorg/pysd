@@ -43,7 +43,7 @@ include it, and it isn't in Julia's General registry, so clone the version
 this PySD's translated models need from GitHub and add the clone
 (``Pkg.add(url=...)`` can't, as PySD.jl's test models are a git submodule)::
 
-   git clone --branch v0.14.1 https://github.com/SDXorg/PySD.jl
+   git clone --branch v0.14.8 https://github.com/SDXorg/PySD.jl
    julia -e 'using Pkg; Pkg.develop(path="PySD.jl")'
 
 Working on PySD from a git checkout, use its submodule instead, which is at
@@ -232,7 +232,7 @@ What a translated model gives you, besides running:
   form (``stock[north,a]``); ``DimStack(r)`` is a dataset, as xarray's, a
   layer per variable over the time and its dimensions.
 
-These need PySD.jl 0.14.0, which the model's package requires.
+These need PySD.jl 0.14.8, which the model's package requires.
 
 What it translates: stocks, auxiliaries and constants; subscripts (ranges,
 subranges, ranges defined with other ranges, mappings, arrays of up to 3
