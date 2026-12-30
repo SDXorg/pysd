@@ -1,6 +1,20 @@
 What's New
 ==========
 
+Unreleased
+----------
+Performance
+~~~~~~~~~~~
+- **Julia builder, MTK backend: large models.**  Above 10,000 scalar
+  equations, auxiliaries computed from data alone are constants computed
+  when the model loads, chains of ``IF THEN ELSE`` on the time over the
+  slices of such a constant are one call, and (with ModelingToolkit 11.38 or
+  later) the model's functions are compiled without optimization.  In every
+  model, ``run_model()`` starts from the problem's initial values instead of
+  evaluating their formulas again (which compiles functions: hours in a
+  large model), unless data files are read for the run.  See
+  :doc:`julia_builder`.
+
 v3.15.0 (2026/12/02)
 --------------------
 New Features
