@@ -131,7 +131,7 @@ def _ast_children(node) -> list:
 
 
 #: PySD.jl version the generated models are written for (checked on load).
-PYSD_JL_VERSION = "0.14.0"
+PYSD_JL_VERSION = "0.14.8"
 
 # Control variable identifiers produced by Vensim
 # Structures that expand to auxiliary state variables (handled at element level)
@@ -396,6 +396,8 @@ class JuliaSectionBuilder:
 
         # Maps Julia identifier -> (equations, is_control_var)
         self.built_elements: Dict[str, Tuple[List[str], bool]] = {}
+        # functions that pick a constant's slice by the time (_rewrite_step_chains)
+        self.chain_decls: List[str] = []
 
     # ------------------------------------------------------------------
     # Public interface
@@ -485,6 +487,8 @@ class JuliaSectionBuilder:
             self.lookup_const_decls.append(const_decl)
             self.lookup_func_decls.append(func_decl)
             self.lookup_register_decls.append(reg_decl)
+
+        self._fold_constant_auxiliaries()
 
         if self.split and self.views_dict:
             self._build_modular()
@@ -4239,6 +4243,112 @@ class JuliaSectionBuilder:
     # Single-file build
     # ------------------------------------------------------------------
 
+    def _fold_constant_auxiliaries(self) -> None:
+        """Auxiliaries computed from data alone, as constants.
+
+        An auxiliary whose equation uses only constants (data read from
+        files, dimension sizes, other such auxiliaries), its own indices and
+        pure functions is the same at every time: it is written as a
+        ``const`` array (or number) computed once when the model is loaded,
+        instead of one equation per element that mtkcompile must process (a
+        large model's matrices of historic data can be most of its equations).
+        Parameters are not constants here: they can be changed for a run.
+        A variable named anywhere else than in equations (initial values, the
+        ticks' records, the controls, data read when the model runs) stays a
+        variable.  Its values are read as those of the other constants
+        (``model.name``), not from the solution.  Only in a large model
+        (``LARGE_MODEL_EQUATIONS``): a small one keeps every variable.
+        """
+        if self._equation_count() <= self.LARGE_MODEL_EQUATIONS:
+            return
+        decls = {}
+        for line in self.aux_decls:
+            m = _AUX_DECL.fullmatch(line.strip())
+            if m:
+                decls[m.group(1)] = m.group(2)
+        if not decls:
+            return
+        consts = set()
+        for decl in self.subs_const_decls + self.ext_const_decls:
+            m = re.match(r"const\s+(\w+)\s*=", decl)
+            if m:
+                consts.add(m.group(1))
+        elsewhere = "\n".join([self._u0_block(), self._run_function(), self._control_block(),
+                               self._tab_data_block(), self._lookup_block()])
+        used_elsewhere = set(re.findall(r"\b\w+\b", elsewhere))
+
+        candidates = {}
+        for identifier, (eqs, is_ctrl) in self.built_elements.items():
+            if is_ctrl or identifier not in decls or identifier in used_elsewhere:
+                continue
+            body = [e for e in eqs if not e.lstrip().startswith("#")]
+            if len(body) != 1:
+                continue
+            folded = _fold_form(body[0], identifier, decls[identifier])
+            if folded is not None:
+                candidates[identifier] = folded
+
+        done: List[str] = []
+        changed = True
+        while changed:
+            changed = False
+            for identifier, (expr, clause, names) in list(candidates.items()):
+                if all(n in consts or n in _FOLD_PURE or n.startswith("PythonMath.")
+                       for n in names):
+                    consts.add(identifier)
+                    done.append(identifier)
+                    del candidates[identifier]
+                    changed = True
+        for identifier in done:
+            expr, clause, _ = _fold_form(
+                [e for e in self.built_elements[identifier][0]
+                 if not e.lstrip().startswith("#")][0], identifier, decls[identifier])
+            value = f"[{expr} for {clause}]" if clause else expr
+            comment = self._var_comments.get(identifier)
+            if comment:
+                self.ext_const_decls.append(f"# {comment}")
+            self.ext_const_decls.append(f"const {identifier} = {value}")
+            self.built_elements[identifier] = ([], False)
+        folded = set(done)
+        self.aux_decls = [line for line in self.aux_decls
+                          if not ((m := _AUX_DECL.fullmatch(line.strip())) and m.group(1) in folded)]
+        self._rewrite_step_chains(consts)
+
+    def _rewrite_step_chains(self, consts: Set[str]) -> None:
+        """Chains of IF THEN ELSE on the time over the slices of a constant,
+        ``pysd_ifelse((T >= 2009.0), A[15, i, j], pysd_ifelse((T >= 2008.0),
+        A[14, i, j], … A[1, i, j]))`` (a matrix for each year), as one call of
+        a function of the time that picks the slice: one per chain shape,
+        registered once.  The equations of such a chain grow with its length
+        and its elements (a 35 x 35 matrix over 24 years is 30 000
+        comparisons mtkcompile and the compiler work through)."""
+        shapes: Dict[tuple, str] = {}
+        for identifier, (eqs, is_ctrl) in list(self.built_elements.items()):
+            if is_ctrl or not eqs:
+                continue
+            new_eqs = [_rewrite_chains(eq, consts, shapes) for eq in eqs]
+            if new_eqs != eqs:
+                self.built_elements[identifier] = (new_eqs, is_ctrl)
+        if not shapes:
+            return
+        lines = ["# Chains of IF THEN ELSE on the time over the slices of a constant:",
+                 "# the slice of the first condition that holds (else the last one)"]
+        for (const, cs, ks, k0, n_rest), fname in shapes.items():
+            rest = ", ".join(f"i{k}::Integer" for k in range(1, n_rest + 1))
+            args = ", ".join(f"i{k}" for k in range(1, n_rest + 1))
+            cs_jl = "(" + ", ".join(cs) + ",)"
+            ks_jl = "(" + ", ".join(str(k) for k in ks) + ",)"
+            lines.append(f"{fname}(T, {rest}) = {const}[_pysd_first_reached(T, {cs_jl}, {ks_jl}, {k0}), {args}]")
+            lines.append(f"@register_symbolic {fname}(T, {rest})")
+        self.chain_decls = [
+            "function _pysd_first_reached(T, cs, ks, k0)",
+            "    for (c, k) in zip(cs, ks)",
+            "        T >= c && return k",
+            "    end",
+            "    return k0",
+            "end",
+        ] + lines
+
     def _build(self) -> None:
         """Write the whole model as one ``.jl`` file."""
         all_eqs: List[str] = []
@@ -4546,13 +4656,22 @@ class JuliaSectionBuilder:
             lines.extend(self.param_decls)
         if self.ext_const_decls:
             lines.append("\n# External constants")
+            commented = {d[2:] for d in self.ext_const_decls if d.startswith("# ")}
             for decl in self.ext_const_decls:
+                # the constant's units and documentation, above it (as for the others)
+                m = re.match(r"const\s+(\w+)\s*=", decl)
+                comment = self._var_comments.get(m.group(1)) if m else None
+                if comment and comment not in commented:
+                    lines.append(f"# {comment}")
                 name_eq = decl.split(" = ", 1)
                 if len(name_eq) == 2 and ("pysd_xlsx_read_constant" in decl
                                           or decl.strip().startswith("const") and "[" in name_eq[1]):
                     lines.append(f"{name_eq[0]} = pysd_safe({name_eq[1]})")
                 else:
                     lines.append(decl)
+        if self.chain_decls:
+            lines.append("")
+            lines.extend(self.chain_decls)
         return "\n".join(lines) + "\n"
 
     # ------------------------------------------------------------------
@@ -4734,12 +4853,72 @@ class JuliaSectionBuilder:
             """)
         return definition, "    _check_euler(solver, dt)\n"
 
+    #: Above this many scalar equations a model is large: auxiliaries computed
+    #: from data alone become constants and chains of IF THEN ELSE on the
+    #: time over a constant's slices one call (_fold_constant_auxiliaries),
+    #: and its functions are compiled without optimization (_compile_options):
+    #: compiling one function of tens of thousands of equations with LLVM's
+    #: optimizations takes hours.
+    LARGE_MODEL_EQUATIONS = 10_000
+
+    def _equation_count(self) -> int:
+        """How many scalar equations the model has: a comprehension over
+        ``1:N_X, 1:N_Y`` counts as N_X * N_Y (the sums inside an equation
+        don't count)."""
+        sizes = {"N_" + re.sub(r"[^a-z0-9]", "_", k.lower()).upper(): v
+                 for k, v in self._subs_sizes.items()}
+        total = 0
+        for eqs, _ in self.built_elements.values():
+            for eq in eqs:
+                if eq.lstrip().startswith("#"):
+                    continue
+                n, body = 1, eq.strip()
+                if body.startswith("[") and body.endswith("]..."):
+                    fors = _top_level(body[1:-4], " for ")
+                    clause = body[1:-4][fors[-1]:] if fors else ""
+                    for name in re.findall(r"\bin 1:(N_\w+)", clause):
+                        n *= sizes.get(name, 1)
+                total += n
+        return total
+
+    def _compile_options(self) -> str:
+        """For a large model, the options that compile its functions without
+        optimizing them (ModelingToolkit 11.38 and later have them; with an
+        older one, nothing changes)."""
+        n = self._equation_count()
+        if n <= self.LARGE_MODEL_EQUATIONS:
+            return ""
+        return textwrap.dedent(f"""\
+            # {n} equations: the model's functions are compiled without
+            # optimizing them, which takes seconds instead of hours (with
+            # ModelingToolkit 11.38 or later; with an older one, as usual)
+            const _compile_options = isdefined(ModelingToolkit, :CompilerOptions) ?
+                (; compiler_options = ModelingToolkit.CompilerOptions(optlevel = 0, infer = false)) : (;)
+            _observed_function(exprs) = isempty(_compile_options) ?
+                ModelingToolkit.SymbolicIndexingInterface.observed(sys, exprs) :
+                ModelingToolkit.build_explicit_observed_function(sys, exprs; _compile_options...)
+
+            """)
+
     def _run_function(self) -> str:
+        text = self._run_function_code()
+        options = self._compile_options()
+        if not options:
+            return text
+        text = text.replace("build_initializeprob = false)", "build_initializeprob = false, _compile_options...)")
+        text = text.replace("ModelingToolkit.SymbolicIndexingInterface.observed(sys, ", "_observed_function(")
+        text = text.replace("ModelingToolkit.SymbolicIndexingInterface.observed(\n    sys, ", "_observed_function(\n    ")
+        return options + text
+
+    def _run_function_code(self) -> str:
         # data files read when the model runs
         has_tab = bool(self._tab_data_entries)
         tab_param = ", tab_data_files=String[], nc_data_files=String[]" if has_tab else ""
         tab_load = ("\n    isempty(tab_data_files) || _load_tab_data!(tab_data_files)"
-                    "\n    isempty(nc_data_files) || _load_nc_data!(nc_data_files)") if has_tab else ""
+                    "\n    isempty(nc_data_files) || _load_nc_data!(nc_data_files)"
+                    "\n    # (the initial values may use the data read: their formulas again)"
+                    "\n    u0 === nothing && !(isempty(tab_data_files) && isempty(nc_data_files)) && (u0 = u0_full)"
+                    ) if has_tab else ""
         if self._dynamic_controls():
             # As Python PySD: Euler steps of the current TIME STEP until the
             # time reaches the current FINAL TIME, saved every current SAVEPER
@@ -4755,9 +4934,9 @@ class JuliaSectionBuilder:
                 # the model takes Euler steps of the current TIME STEP until the
                 # time reaches the current FINAL TIME, and saves every current
                 # SAVEPER from the initial time.
-                function run_model(; u0=u0_full, solver=Euler(){TAB_PARAM}){TAB_LOAD}
+                function run_model(; u0=nothing, solver=Euler(){TAB_PARAM}){TAB_LOAD}
                     isempty(unknowns(sys)) && return _run_without_stocks(solver)
-                    integ = init(remake(prob; u0=u0), solver; dt=prob[time_step], adaptive=false,
+                    integ = init(u0 === nothing ? prob : remake(prob; u0=u0), solver; dt=prob[time_step], adaptive=false,
                                  save_everystep=false, save_start=false, save_end=false)
                     while true
                         h = integ[time_step]
@@ -4840,8 +5019,11 @@ class JuliaSectionBuilder:
                 prob = ODEProblem(sys, u0_full, tspan; build_initializeprob = false)
 
                 """) + ticks + guard + textwrap.dedent(f"""\
-                function run_model(; u0=u0_full, tspan=tspan, dt={ts}, solver=Euler(){tab_param}, kwargs...){tab_load}
-                {{CHECK}}    prob_local = remake(prob; u0=u0, tspan=tspan, callback=_ticks_callback(tspan[2]))
+                function run_model(; u0=nothing, tspan=tspan, dt={ts}, solver=Euler(){tab_param}, kwargs...){tab_load}
+                {{CHECK}}    # the model's initial values unless others are given (evaluating their
+                    # formulas again compiles functions: hours in a large model)
+                    prob_local = u0 === nothing ? remake(prob; tspan=tspan, callback=_ticks_callback(tspan[2])) :
+                        remake(prob; u0=u0, tspan=tspan, callback=_ticks_callback(tspan[2]))
                     sol = solve(prob_local, solver; dt=dt, saveat=tspan[1]:dt:tspan[2], adaptive=false, kwargs...)
                     pysd_free_ticks!(_ticks)
                     return sol
@@ -4853,8 +5035,10 @@ class JuliaSectionBuilder:
                 [x => get(u0_map, x, 0.0) for x in unknowns(sys)]
             prob = ODEProblem(sys, u0_full, tspan; build_initializeprob = false)
 
-            {{GUARD}}function run_model(; u0=u0_full, tspan=tspan, dt={ts}, solver=Euler(){tab_param}){tab_load}
-            {{CHECK}}    prob_local = remake(prob; u0=u0, tspan=tspan)
+            {{GUARD}}function run_model(; u0=nothing, tspan=tspan, dt={ts}, solver=Euler(){tab_param}){tab_load}
+            {{CHECK}}    # the model's initial values unless others are given (evaluating their
+                # formulas again compiles functions: hours in a large model)
+                prob_local = u0 === nothing ? remake(prob; tspan=tspan) : remake(prob; u0=u0, tspan=tspan)
                 solve(prob_local, solver; dt=dt, saveat=tspan[1]:dt:tspan[2], adaptive=false)
             end
             """).replace("{GUARD}", guard).replace("{CHECK}", check)
@@ -4966,6 +5150,175 @@ class JuliaSectionBuilder:
 # ---------------------------------------------------------------------------
 # Utilities
 # ---------------------------------------------------------------------------
+
+#: An auxiliary's declaration: its name and, for an array, its ranges.
+_AUX_DECL = re.compile(r"@variables (\w+)\(t\)(?:\[([^\]]*)\])?")
+
+#: The functions an auxiliary folded into a constant may call: the same
+#: value for the same arguments, at any time (``PythonMath.*`` too).
+_FOLD_PURE = {
+    "pysd_ifelse", "pysd_zidz", "pysd_xidz", "pysd_sum", "pysd_sum_seq", "pysd_power",
+    "pysd_logical_or", "pysd_logical_and", "pysd_logical_not",
+    "pysd_inv_mat2d_elem", "pysd_inv_mat3d_elem", "pysd_quantum",
+    "min", "max", "abs", "exp", "sqrt", "log", "log10", "floor", "ceil",
+    "sin", "cos", "tan", "sum", "prod", "maximum", "minimum",
+    "true", "false", "pi", "Inf", "NaN", "for", "in", "end",
+}
+
+_FOLD_NAME = re.compile(r"(?<![\w.])[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
+
+
+def _top_level(text: str, sep: str) -> List[int]:
+    """The positions of ``sep`` in ``text`` outside brackets and strings."""
+    found, depth, i, quoted = [], 0, 0, False
+    while i < len(text):
+        c = text[i]
+        if quoted:
+            if c == "\\":
+                i += 1
+            elif c == '"':
+                quoted = False
+        elif c == '"':
+            quoted = True
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif depth == 0 and text.startswith(sep, i):
+            found.append(i)
+        i += 1
+    return found
+
+
+def _fold_form(eq: str, name: str, ranges: Optional[str]):
+    """An auxiliary's only equation as (expression, comprehension clause or
+    "", the names it uses), when it defines the whole variable at once: a
+    scalar ``x ~ e``, or an array ``[x[i, j] ~ e for i in 1:N, j in 1:M]...``
+    over the declared ranges in their order.  None otherwise."""
+    s = eq.strip()
+    if ranges is None:
+        m = re.fullmatch(rf"{re.escape(name)} ~ (.+)", s, re.S)
+        if not m:
+            return None
+        expr, clause, local = m.group(1), "", set()
+    else:
+        if not (s.startswith("[") and s.endswith("]...")):
+            return None
+        body = s[1:-4]
+        fors = _top_level(body, " for ")
+        if len(fors) != 1:
+            return None
+        head, clause = body[:fors[0]], body[fors[0] + 5:]
+        m = re.fullmatch(rf"{re.escape(name)}\[([\w, ]+)\] ~ (.+)", head, re.S)
+        if not m:
+            return None
+        idx = [x.strip() for x in m.group(1).split(",")]
+        expr = m.group(2)
+        parts = [clause[a:b].strip() for a, b in
+                 zip([0] + [p + 1 for p in _top_level(clause, ",")],
+                     _top_level(clause, ",") + [len(clause)])]
+        loops = [re.fullmatch(r"(\w+) in (1:\w+)", p) for p in parts]
+        if not all(loops) or [l.group(1) for l in loops] != idx:
+            return None
+        if [l.group(2) for l in loops] != [r.strip() for r in ranges.split(",")]:
+            return None
+        local = set(idx)
+    code = re.sub(r'"(?:[^"\\]|\\.)*"', '""', expr)
+    names = {n for n in _FOLD_NAME.findall(code) if n not in local}
+    return expr, clause, names
+
+
+def _call_args(text: str, start: int, fname: str):
+    """The arguments of the call of ``fname`` at ``start`` and the end of the
+    call, or None."""
+    if not text.startswith(fname + "(", start):
+        return None
+    open_at = start + len(fname)
+    depth, i, quoted = 0, open_at, False
+    while i < len(text):
+        c = text[i]
+        if quoted:
+            if c == "\\":
+                i += 1
+            elif c == '"':
+                quoted = False
+        elif c == '"':
+            quoted = True
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+            if depth == 0:
+                inner = text[open_at + 1:i]
+                cuts = _top_level(inner, ",")
+                args = [inner[a:b].strip() for a, b in
+                        zip([0] + [p + 1 for p in cuts], cuts + [len(inner)])]
+                return args, i + 1
+        i += 1
+    return None
+
+
+_CHAIN_SLICE = re.compile(r"(\w+)\[(\d+), ([^\[\]]+)\]")
+_CHAIN_NUMBER = re.compile(r"-?\d+(?:\.\d*)?(?:[eE][-+]?\d+)?")
+
+
+def _chain_parts(expr: str, consts: Set[str]):
+    """``pysd_ifelse((T >= c), A[k, rest], …)`` down to its last ``A[k0, rest]``:
+    (T, A, rest, [c…], [k…], k0), or None."""
+    cs, ks, T, A, rest = [], [], None, None, None
+    e = expr.strip()
+    while True:
+        call = _call_args(e, 0, "pysd_ifelse")
+        if call is None or call[1] != len(e):
+            break
+        (cond, then, other), _ = call if len(call[0]) == 3 else (None, None)
+        if cond is None:
+            return None
+        c = cond.strip()
+        if c.startswith("(") and c.endswith(")") and _call_args("f" + c, 0, "f")[1] == len(c) + 1:
+            c = c[1:-1]
+        cmp = _top_level(c, " >= ")
+        if len(cmp) != 1:
+            return None
+        t_expr, number = c[:cmp[0]].strip(), c[cmp[0] + 4:].strip()
+        m = _CHAIN_SLICE.fullmatch(then.strip())
+        if not _CHAIN_NUMBER.fullmatch(number) or not m or m.group(1) not in consts:
+            return None
+        if T is None:
+            T, A, rest = t_expr, m.group(1), m.group(3)
+        elif (t_expr, m.group(1), m.group(3)) != (T, A, rest):
+            return None
+        cs.append(number)
+        ks.append(int(m.group(2)))
+        e = other.strip()
+    m = _CHAIN_SLICE.fullmatch(e)
+    if T is None or not m or (m.group(1), m.group(3)) != (A, rest) or len(cs) < 3:
+        return None
+    return T, A, rest, cs, ks, int(m.group(2))
+
+
+def _rewrite_chains(eq: str, consts: Set[str], shapes: Dict[tuple, str]) -> str:
+    """``eq`` with each chain of ``_chain_parts`` as a call of the function
+    of its shape (named in ``shapes``, added when new)."""
+    out, i = [], 0
+    while True:
+        j = eq.find("pysd_ifelse(", i)
+        if j < 0:
+            out.append(eq[i:])
+            return "".join(out)
+        call = _call_args(eq, j, "pysd_ifelse")
+        parts = _chain_parts(eq[j:call[1]], consts) if call else None
+        if parts is None:
+            out.append(eq[i:j + len("pysd_ifelse(")])
+            i = j + len("pysd_ifelse(")
+            continue
+        T, A, rest, cs, ks, k0 = parts
+        n_rest = len(_top_level(rest, ",")) + 1
+        key = (A, tuple(cs), tuple(ks), k0, n_rest)
+        fname = shapes.setdefault(key, f"_{A}_at_{len(shapes) + 1}")
+        out.append(eq[i:j] + f"{fname}({T}, {rest})")
+        i = call[1]
+
 
 def _path_to_eq_var(path: Path) -> str:
     """Convert a module path like ``modules_model/Sector A/Sub1`` to ``sector_a_sub1_eqs``."""

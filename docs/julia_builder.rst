@@ -43,7 +43,7 @@ include it, and it isn't in Julia's General registry, so clone the version
 this PySD's translated models need from GitHub and add the clone
 (``Pkg.add(url=...)`` can't, as PySD.jl's test models are a git submodule)::
 
-   git clone --branch v0.14.1 https://github.com/SDXorg/PySD.jl
+   git clone --branch v0.14.8 https://github.com/SDXorg/PySD.jl
    julia -e 'using Pkg; Pkg.develop(path="PySD.jl")'
 
 Working on PySD from a git checkout, use its submodule instead, which is at
@@ -232,7 +232,7 @@ What a translated model gives you, besides running:
   form (``stock[north,a]``); ``DimStack(r)`` is a dataset, as xarray's, a
   layer per variable over the time and its dimensions.
 
-These need PySD.jl 0.14.0, which the model's package requires.
+These need PySD.jl 0.14.8, which the model's package requires.
 
 What it translates: stocks, auxiliaries and constants; subscripts (ranges,
 subranges, ranges defined with other ranges, mappings, arrays of up to 3
@@ -323,6 +323,38 @@ The ``run_model`` function accepts keyword arguments:
 
    # Custom initial values of the stocks (pairs, as u0)
    sol = run_model(u0=my_u0)
+
+Without ``u0``, a run starts from the initial values the problem was built
+with; their formulas are evaluated again only when the run reads data files
+(``tab_data_files``, ``nc_data_files``), which they may use.
+
+Large models
+^^^^^^^^^^^^
+
+A model of more than 10,000 scalar equations (an array of 35 x 35 elements is
+1,225) is translated so that ``mtkcompile`` and the compiler don't work
+through what doesn't change during a run:
+
+- An auxiliary computed from data alone (from ``GET DIRECT`` or ``GET XLS``
+  constants, dimension sizes, its own indices and pure functions, such as a
+  matrix of historic data or an identity matrix) is a constant computed once
+  when the model is loaded, instead of one equation per element.  Its values
+  are read as those of the model's other constants (``model.name``, or the
+  name after ``include``), not from the solution.  Parameters stay
+  parameters.
+- A chain of ``IF THEN ELSE`` on the time over the slices of such a constant
+  (``IF THEN ELSE(Time >= 2009, m[y2009, i, j], IF THEN ELSE(Time >= 2008,
+  ...``) is one call of a function that picks the slice.
+- With ModelingToolkit 11.38 or later, the model's functions are compiled
+  without optimization (``CompilerOptions(optlevel = 0, infer = false)``):
+  seconds instead of hours, for runs that take a little longer.
+
+For a regional model of about 1,000 stocks and 22,000 scalar equations, the
+first run took more than a day before; now loading the model (mtkcompile and
+compiling) takes about 7 minutes, the first run about a minute and a half,
+and later runs under half a minute.  With ModelingToolkit 11.38 this needs
+PySD.jl 0.14.8 or later (an ordering of its values that SymbolicUtils 4.45
+lacks).
 
 
 Choosing a solver
@@ -725,6 +757,14 @@ Limitations
   with hundreds of subscripted equations (which expand into thousands of
   scalar equations) ``mtkcompile`` can take hours.  Use the DSL
   backend for large models.
+
+- **Units** (MTK backend) are not checked.  Each variable's units are
+  written as a comment above it, not given to ModelingToolkit.
+  ModelingToolkit checks units with DynamicQuantities.jl, which knows only
+  the SI base dimensions: the units system dynamics models define (people,
+  euros, widgets) can't be checked there.  To check a model's units,
+  translate it with the DSL backend and run ``check_units(m)`` (see
+  `The DSL backend`_), which knows them.
 
 - **EXCEPT subscript exclusion** on 4-D or higher subscripts emits a
   plain broadcast equation (the exclusion is ignored) with a warning.

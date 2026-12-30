@@ -101,7 +101,8 @@ jobs:
           PYSD_JULIA_MTK: subset  # full MTK set: julia-mtk-full.yml
         run: |
           pytest tests/pytest_builders/pytest_julia_reference.py \
-                 tests/pytest_builders/pytest_julia_ticks.py --cov=pysd
+                 tests/pytest_builders/pytest_julia_ticks.py \
+                 tests/pytest_builders/pytest_julia_large.py --cov=pysd
           coverage xml
       - name: Coveralls
         uses: coverallsapp/github-action@v2
