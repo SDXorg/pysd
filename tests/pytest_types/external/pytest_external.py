@@ -110,6 +110,38 @@ class TestExcels():
         monkeypatch.setitem(sys.modules, "python_calamine", None)
         assert _excel_engine(".xls") is None
 
+    def test_read_spreadsheet_without_merged_cells_warning(self):
+        """python-calamine 0.12 warns on every sheet pandas reads with it
+        (pandas doesn't pass load_merged_cells); PySD's reads don't show
+        that warning, and show any other."""
+        import warnings
+        from pysd.py_backend.external import _read_spreadsheet
+
+        def read(*args, **kwargs):
+            warnings.warn(
+                "The default load_merged_cells=True is deprecated and will "
+                "change to False in a future release.", DeprecationWarning)
+            warnings.warn("another warning", UserWarning)
+            return args, kwargs
+
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            assert _read_spreadsheet(read, 1, a=2) == ((1,), {"a": 2})
+        assert [str(w.message) for w in record] == ["another warning"]
+
+    def test_read_xls_without_warnings(self, _root):
+        """Reading an .xls file gives no warnings."""
+        import warnings
+        from pysd.py_backend.external import Excels
+
+        file_name = _root.joinpath(
+            "test-models/tests/get_lookups_subset/input.xls")
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            Excels.read(file_name, "Sheet1")
+        Excels.clean()
+        assert [str(w.message) for w in record] == []
+
 
 class TestExternalMethods():
     """

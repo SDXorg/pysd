@@ -42,6 +42,20 @@ def _excel_engine(ext):
     return None
 
 
+def _read_spreadsheet(read_func, *args, **kwargs):
+    """
+    Call read_func (pandas.read_excel, read_csv or read_table) without the
+    warning python-calamine 0.12 gives on every sheet pandas reads with it:
+    pandas doesn't pass load_merged_cells to calamine, and PySD reads only
+    the values, which merged cell ranges don't change.
+    """
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore", message="The default load_merged_cells",
+            category=DeprecationWarning)
+        return read_func(*args, **kwargs)
+
+
 class Excels():
     """
     Class to save the read Excel files and thus avoid double reading
@@ -76,7 +90,8 @@ class Excels():
             excel = np.array([
                 pd.to_numeric(ex, errors='coerce')
                 for ex in
-                read_func(file_name, header=None, **read_kwargs).values
+                _read_spreadsheet(
+                    read_func, file_name, header=None, **read_kwargs).values
                 ])
             # save data for future retrievals
             cls._Excels[file_name.joinpath(tab)] = excel
@@ -1116,7 +1131,8 @@ class ExtSubscript(External):
                 read_kwargs['sep'] = self.tab
 
         # read the data
-        data = read_func(
+        data = _read_spreadsheet(
+            read_func,
             self.file,
             skiprows=row_first,
             dtype=object,

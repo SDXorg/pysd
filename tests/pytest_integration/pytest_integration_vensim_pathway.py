@@ -617,7 +617,9 @@ vensim_test = {
     },
     "unicode_characters": {
         "folder": "unicode_characters",
-        "file": "unicode_test_model.mdl"
+        "file": "unicode_test_model.mdl",
+        # too short for chardet to tell Windows-1252 from Windows-1251
+        "encoding": "windows-1252"
     },
     "variable_ranges": {
         "folder": "variable_ranges",
@@ -709,6 +711,11 @@ class TestIntegrateVensim:
         return [re.compile(w) for w in ign_warns]
 
     @pytest.fixture
+    def encoding(self, test_data):
+        """Fixture for reference outputs whose encoding can't be detected"""
+        return test_data.get("encoding")
+
+    @pytest.fixture
     def kwargs(self, test_data):
         """Fixture for atol and rtol"""
         kwargs = {}
@@ -719,9 +726,10 @@ class TestIntegrateVensim:
         return kwargs
 
     def test_read_vensim_file(self, model_path, data_path, canonical_path,
-                              kwargs, recwarn, warns):
+                              encoding, kwargs, recwarn, warns):
         output, canon = runner(
-            model_path, canonical_file=canonical_path, data_files=data_path)
+            model_path, canonical_file=canonical_path, data_files=data_path,
+            encoding=encoding)
         for warn in recwarn:
             warn = str(warn.message)
             assert any([re.match(pwarn, warn) for pwarn in warns]), \
