@@ -758,6 +758,14 @@ Limitations
   scalar equations) ``mtkcompile`` can take hours.  Use the DSL
   backend for large models.
 
+- **Units** (MTK backend) are not checked.  Each variable's units are
+  written as a comment above it, not given to ModelingToolkit.
+  ModelingToolkit checks units with DynamicQuantities.jl, which knows only
+  the SI base dimensions: the units system dynamics models define (people,
+  euros, widgets) can't be checked there.  To check a model's units,
+  translate it with the DSL backend and run ``check_units(m)`` (see
+  `The DSL backend`_), which knows them.
+
 - **EXCEPT subscript exclusion** on 4-D or higher subscripts emits a
   plain broadcast equation (the exclusion is ignored) with a warning.
   1-D, 2-D, and 3-D EXCEPT are fully supported.

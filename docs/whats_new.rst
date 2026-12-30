@@ -21,6 +21,11 @@ Requirements
   in a sheet and in the whole workbook from the sheet, as Excel does, and
   lets ModelingToolkit 11.38 sort the model's delays and ticks.
 
+Documentation
+~~~~~~~~~~~~~
+- The Julia builder's limitations say that the MTK backend doesn't check
+  units, and how to check them with the DSL backend.
+
 v3.15.0 (2026/12/02)
 --------------------
 New Features
