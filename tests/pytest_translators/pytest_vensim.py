@@ -149,6 +149,44 @@ class TestElements:
         assert out.mapping == mapping
 
 
+class TestLookupRange:
+    """The range of a lookup, e.g. [(0,0)-(10,1)], holds only numbers."""
+
+    @staticmethod
+    def parse_lookup(equation):
+        component = Element(equation, "", "").parse()
+        component.parse()
+        return getattr(component.ast, "lookups", component.ast)
+
+    @pytest.fixture(
+        params=["tab({},(1,0.5),(0,0))",
+                "y=WITH LOOKUP(x,({},(1,0.5),(0,0)))"],
+        ids=["lookup", "with_lookup"])
+    def equation(self, request):
+        return request.param
+
+    @pytest.mark.parametrize(
+        "limits,x_limits,y_limits",
+        [
+            ("[(0,0)-(10,1)]", (0, 10), (0, 1)),
+            ("[(-1.5,-1e+006)-(+10,.5)]", (-1.5, 10), (-1e6, 0.5)),
+            # Vensim adds the reference points to the range
+            ("[(0,0)-(10,1),(2,0.1),(3,0.2)]", (0, 10, 2, 3), (0, 1, .1, .2)),
+        ],
+        ids=["integers", "signs", "reference_points"]
+    )
+    def test_range(self, equation, limits, x_limits, y_limits):
+        lookup = self.parse_lookup(equation.format(limits))
+        assert lookup.x_limits == x_limits
+        assert lookup.y_limits == y_limits
+        assert (lookup.x, lookup.y) == ((0, 1), (0, 0.5))
+
+    def test_range_is_not_evaluated(self, equation):
+        # read as Python code, this is a valid range: (2, 0) and (3, 1)
+        with pytest.raises(VisitationError, match="malformed node or string"):
+            self.parse_lookup(equation.format("[(max(1, 2),0)-(3,1)]"))
+
+
 class TestRealityChecks:
 
     @pytest.mark.parametrize(

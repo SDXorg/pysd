@@ -19,6 +19,7 @@ element-like objects could be defined, which are only used for testing:
 
 """
 import re
+from ast import literal_eval
 from typing import Union, Tuple, List
 import warnings
 
@@ -647,7 +648,7 @@ class LookupsVisitor(parsimonious.NodeVisitor):
 
     def visit_regularLookup(self, n, vc):
         if vc[0]:
-            xy_limits = np.array(eval(vc[0]))
+            xy_limits = np.array(literal_eval(vc[0]))
         else:
             xy_limits = np.full((2, 2), np.nan)
 
@@ -758,7 +759,7 @@ class EquationVisitor(parsimonious.NodeVisitor):
 
     def visit_lookup_with_def(self, n, vc):
         if vc[10]:
-            xy_limits = np.array(eval(self.elements[vc[10]]))
+            xy_limits = np.array(literal_eval(self.elements[vc[10]]))
         else:
             xy_limits = np.full((2, 2), np.nan)
 
