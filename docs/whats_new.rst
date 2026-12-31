@@ -1,6 +1,15 @@
 What's New
 ==========
 
+Unreleased
+----------
+Bug fixes
+~~~~~~~~~
+- Fix the pulses of ``PULSE`` and ``PULSE TRAIN`` lasting one time step too
+  long, and ``PULSE TRAIN`` missing the first pulse, due to the rounding error
+  of the time when the time step is not a power of 2 (e.g. 0.1 or 0.05).
+  (`@tomo3141592653 <https://github.com/tomo3141592653>`_)
+
 v3.15.0 (2026/12/02)
 --------------------
 New Features
