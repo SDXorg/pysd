@@ -12,3 +12,7 @@ The `Behavior Analysis and Testing Software (BATS) <https://proceedings.systemdy
 The `SDQC library <https://sdqc.readthedocs.io>`_ developed by Eneko Martin Martinez may be used to check the quality of the data imported by Vensim models from spreadsheet files.
 
 The `excels2vensim library <https://excels2vensim.readthedocs.io>`_, also developed by Eneko Martin Martinez, aims to simplify the incorporation of equations from external data into Vensim.
+
+`PySD.jl <https://github.com/SDXorg/PySD.jl>`_ is the Julia package behind the :doc:`julia_builder`. It runs translated models without Python, and it also lets you write models by hand in a Julia modelling language and export them as `ModelingToolkit <https://docs.sciml.ai/ModelingToolkit/>`_ code.
+
+`PySDStudio <https://github.com/rogersamso/PySDStudio.jl>`_, developed by Roger Samsó, is a stock-and-flow editor for PySD.jl models. It edits, runs and plots models in the browser, and keeps hand-written model files as their authors wrote them.
