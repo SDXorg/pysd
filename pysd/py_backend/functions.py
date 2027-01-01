@@ -109,13 +109,14 @@ def pulse(time, start, repeat_time=0, width=None, magnitude=None, end=None):
             returns 0
 
     """
-    t = time()
+    # avoid rounding errors when comparing with the limits of each pulse
+    t = time() + SMALL_VENSIM
     width = .5*time.time_step() if width is None else width
     out = magnitude/time.time_step() if magnitude is not None else 1
     if repeat_time == 0:
-        return out if start - SMALL_VENSIM <= t < start + width else 0
-    elif start <= t and (end is None or t < end):
-        return out if (t - start + SMALL_VENSIM) % repeat_time < width else 0
+        return out if start <= t < start + width else 0
+    elif start <= t and (end is None or time() < end):
+        return out if (t - start) % repeat_time < width else 0
     else:
         return 0
 

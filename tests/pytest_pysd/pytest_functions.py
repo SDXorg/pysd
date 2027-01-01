@@ -198,6 +198,43 @@ class TestInputFunctions():
         # after train
         assert pulse(lambda: 15, 1, repeat_time=5, width=3, end=13) == 0
 
+    @pytest.mark.parametrize("time_step", [0.01, 0.05, 0.1, 0.2, 0.25])
+    @pytest.mark.parametrize("initial_time", [0, 2000])
+    def test_pulse_rounding(self, time_step, initial_time):
+        """The rounding error of the time must not add or remove steps"""
+        def active_steps(**kwargs):
+            # advance the time as Model does and get the steps with a pulse
+            t = Time()
+            t.set_control_vars(initial_time=initial_time, time_step=time_step)
+            steps = []
+            for i in range(round(30/time_step)):
+                if pulse(t, **kwargs):
+                    steps.append(i)
+                t.update(t() + t.time_step())
+            return steps
+
+        def expected(*pulses):
+            return [i for start, end in pulses
+                    for i in range(round(start/time_step),
+                                   round(end/time_step))]
+
+        for start in range(0, 20):
+            t0 = initial_time + start
+            # one time step pulse
+            assert active_steps(start=t0, width=time_step)\
+                == expected((start, start+time_step))
+            assert active_steps(start=t0, magnitude=1)\
+                == expected((start, start+time_step))
+            # longer pulse
+            assert active_steps(start=t0, width=5)\
+                == expected((start, start+5))
+            # train
+            assert active_steps(start=t0, repeat_time=3, width=1, end=t0+7)\
+                == expected(*((start+i, start+i+1) for i in (0, 3, 6)))
+            assert active_steps(
+                start=t0, repeat_time=3, magnitude=1, end=t0+7
+            ) == expected(*((start+i, start+i+time_step) for i in (0, 3, 6)))
+
     def test_pulse_magnitude(self):
         # Pulse function with repeat time
         # before first impulse
